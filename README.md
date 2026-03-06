@@ -1,3 +1,57 @@
+# NVIDIA Linux Open GPU Kernel Module Source (Fork)
+
+> **⚠️ This is a fork of [NVIDIA/open-gpu-kernel-modules](https://github.com/NVIDIA/open-gpu-kernel-modules).**
+>
+> This fork contains a fix for **NVENC/NVDEC failure in Docker containers with per-GPU assignment** ([upstream issue #826](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/826)).
+
+## Bug Summary
+
+When running a container with a subset of host GPUs (e.g., `--gpus '"device=1"'`), the NVIDIA driver's GPU enumeration APIs return **all** host GPUs regardless of container visibility. In the 570.x driver series, this causes the NVENC multi-GPU peer-init path to try opening peer GPU device nodes that don't exist inside the container, resulting in:
+
+```
+[h264_nvenc] OpenEncodeSessionEx failed: unsupported device (2)
+[h264_nvenc] No NVENC capable devices found
+```
+
+## Fix
+
+**Branch:** [`fix/nvenc-container-visibility`](https://github.com/anlamm/open-gpu-kernel-modules/tree/fix/nvenc-container-visibility)  
+**Based on:** release `570.86.16`
+
+The fix adds mount-namespace-aware post-filtering to the RM API GPU enumeration functions. For processes inside containers (non-init PID namespace), each GPU's `/dev/nvidia{minor}` path is resolved via `kern_path()` in the caller's mount namespace. GPUs whose device nodes are not present are filtered from the result. **Host processes are completely unaffected.**
+
+### Files Changed
+
+| File | Change |
+|---|---|
+| `kernel-open/nvidia/nv.c` | New `nv_is_gpu_id_visible()` — checks GPU device node visibility via `kern_path()` |
+| `kernel-open/common/inc/nv.h` | Declaration of `nv_is_gpu_id_visible()` |
+| `src/nvidia/arch/nvalloc/unix/include/nv.h` | Mirror declaration |
+| `src/nvidia/arch/nvalloc/unix/src/os.c` | New `osIsGpuIdVisible()` wrapper |
+| `src/nvidia/src/kernel/rmapi/client_resource.c` | Post-filter in `cliresCtrlCmdGpuGetAttachedIds` and `cliresCtrlCmdGpuGetProbedIds` |
+
+
+## How to Build & Test
+
+```bash
+# Build
+cd open-gpu-kernel-modules
+git checkout fix/nvenc-container-visibility
+make modules -j$(nproc)
+
+# Install
+sudo make modules_install
+sudo depmod -a
+sudo modprobe -r nvidia_uvm nvidia_drm nvidia_modeset nvidia
+sudo modprobe nvidia
+
+# Test — this should now work:
+docker run --rm --runtime=nvidia --gpus '"device=1"' \
+  jrottenberg/ffmpeg:4.1-nvidia \
+  -f lavfi -i testsrc=duration=5:size=1280x720:rate=30 \
+  -c:v h264_nvenc -preset fast /tmp/out.mp4
+```
+
 # NVIDIA Linux Open GPU Kernel Module Source
 
 This is the source release of the NVIDIA Linux open GPU kernel modules,
