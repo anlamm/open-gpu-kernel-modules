@@ -1411,6 +1411,8 @@ cliresCtrlCmdSystemGetRmInstanceId_IMPL
 //      Assert that API lock held on entry
 //      No GPUs lock
 //
+extern NvBool osIsGpuIdVisible(NvU32 gpuId);
+
 NV_STATUS
 cliresCtrlCmdGpuGetAttachedIds_IMPL
 (
@@ -1418,9 +1420,28 @@ cliresCtrlCmdGpuGetAttachedIds_IMPL
     NV0000_CTRL_GPU_GET_ATTACHED_IDS_PARAMS *pGpuAttachedIds
 )
 {
+    NV_STATUS status;
+    NvU32 i, j;
+
     NV_ASSERT_OR_RETURN(rmapiLockIsOwner(), NV_ERR_INVALID_LOCK_STATE);
 
-    return gpumgrGetAttachedGpuIds(pGpuAttachedIds);
+    status = gpumgrGetAttachedGpuIds(pGpuAttachedIds);
+    if (status != NV_OK)
+        return status;
+
+    /* Filter out GPUs not visible in the caller's mount namespace. */
+    for (i = 0, j = 0; i < NV0000_CTRL_GPU_MAX_ATTACHED_GPUS; i++)
+    {
+        NvU32 gpuId = pGpuAttachedIds->gpuIds[i];
+        if (gpuId == NV0000_CTRL_GPU_INVALID_ID)
+            break;
+        if (osIsGpuIdVisible(gpuId))
+            pGpuAttachedIds->gpuIds[j++] = gpuId;
+    }
+    for (; j < NV0000_CTRL_GPU_MAX_ATTACHED_GPUS; j++)
+        pGpuAttachedIds->gpuIds[j] = NV0000_CTRL_GPU_INVALID_ID;
+
+    return NV_OK;
 }
 
 //
@@ -1556,9 +1577,40 @@ cliresCtrlCmdGpuGetProbedIds_IMPL
     NV0000_CTRL_GPU_GET_PROBED_IDS_PARAMS *pGpuProbedIds
 )
 {
+    NV_STATUS status;
+    NvU32 i, j;
+
     NV_ASSERT_OR_RETURN(rmapiLockIsOwner(), NV_ERR_INVALID_LOCK_STATE);
 
-    return gpumgrGetProbedGpuIds(pGpuProbedIds);
+    status = gpumgrGetProbedGpuIds(pGpuProbedIds);
+    if (status != NV_OK)
+        return status;
+
+    /* Filter out GPUs not visible in the caller's mount namespace. */
+    for (i = 0, j = 0; i < NV0000_CTRL_GPU_MAX_PROBED_GPUS; i++)
+    {
+        NvU32 gpuId = pGpuProbedIds->gpuIds[i];
+        if (gpuId == NV0000_CTRL_GPU_INVALID_ID)
+            break;
+        if (osIsGpuIdVisible(gpuId))
+            pGpuProbedIds->gpuIds[j++] = gpuId;
+    }
+    for (; j < NV0000_CTRL_GPU_MAX_PROBED_GPUS; j++)
+        pGpuProbedIds->gpuIds[j] = NV0000_CTRL_GPU_INVALID_ID;
+
+    /* Filter excluded list too — hide excluded GPUs the container can't see. */
+    for (i = 0, j = 0; i < NV0000_CTRL_GPU_MAX_PROBED_GPUS; i++)
+    {
+        NvU32 gpuId = pGpuProbedIds->excludedGpuIds[i];
+        if (gpuId == NV0000_CTRL_GPU_INVALID_ID)
+            break;
+        if (osIsGpuIdVisible(gpuId))
+            pGpuProbedIds->excludedGpuIds[j++] = gpuId;
+    }
+    for (; j < NV0000_CTRL_GPU_MAX_PROBED_GPUS; j++)
+        pGpuProbedIds->excludedGpuIds[j] = NV0000_CTRL_GPU_INVALID_ID;
+
+    return NV_OK;
 }
 
 //

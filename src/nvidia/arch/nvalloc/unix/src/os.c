@@ -5393,6 +5393,20 @@ osIsGpuAccessible
 }
 
 /*!
+ * @brief Check whether a GPU (by gpu_id) is visible in the calling process's
+ *        mount namespace.  Returns NV_TRUE for host processes unconditionally.
+ *        Inside containers, returns NV_TRUE only if /dev/nvidia{minor} exists.
+ */
+NvBool
+osIsGpuIdVisible
+(
+    NvU32 gpuId
+)
+{
+    return nv_is_gpu_id_visible(gpuId);
+}
+
+/*!
  * @brief Check whether GPU has received a shutdown notification from the OS
  */
 NvBool

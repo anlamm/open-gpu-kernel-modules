@@ -66,6 +66,7 @@
 
 #include <linux/firmware.h>
 #include <linux/cdev.h>
+#include <linux/namei.h>
 
 #include <sound/core.h>             /* HDA struct snd_card */
 
@@ -5522,6 +5523,63 @@ NvBool NV_API_CALL nv_is_gpu_accessible(nv_state_t *nv)
     nv_linux_state_t *nvl = NV_GET_NVL_FROM_NV_STATE(nv);
 
     return !!iterate_fd(files, 0, nv_match_dev_state, nvl);
+}
+
+/*
+ * Checks whether a GPU (identified by gpu_id) is visible in the calling
+ * process's mount namespace.  For host (init namespace) processes this always
+ * returns NV_TRUE so behaviour is unchanged.  Inside containers the
+ * nvidia-container-toolkit only bind-mounts the permitted /dev/nvidia*
+ * device nodes, so a kern_path() lookup will fail for GPUs that were not
+ * granted to the container.
+ *
+ * This is used to post-filter the GPU enumeration APIs so that containerised
+ * processes only see the GPUs they have been assigned, preventing the NVENC
+ * multi-GPU peer-init path from failing when peer device nodes are absent.
+ */
+NvBool NV_API_CALL nv_is_gpu_id_visible(NvU32 gpu_id)
+{
+    nv_linux_state_t *nvl;
+    NvU32 minor = 0;
+    NvBool found = NV_FALSE;
+    char dev_path[20]; /* "/dev/nvidia" + up to 3 digits + NUL */
+    struct path path;
+
+    /* Host processes always see every GPU — no behaviour change. */
+    if (os_is_init_ns())
+        return NV_TRUE;
+
+    /* Find the minor number for this gpu_id. */
+    LOCK_NV_LINUX_DEVICES();
+    for (nvl = nv_linux_devices; nvl != NULL; nvl = nvl->next)
+    {
+        nv_state_t *nv = NV_STATE_PTR(nvl);
+        if (nv->gpu_id == gpu_id)
+        {
+            minor = nvl->minor_num;
+            found = NV_TRUE;
+            break;
+        }
+    }
+    UNLOCK_NV_LINUX_DEVICES();
+
+    if (!found)
+        return NV_FALSE;
+
+    /*
+     * Attempt to resolve the device path inside the caller's mount namespace.
+     * kern_path() performs a VFS lookup relative to the calling process's root,
+     * so inside a container it will only succeed if the device node has been
+     * bind-mounted in.
+     */
+    snprintf(dev_path, sizeof(dev_path), "/dev/nvidia%u", minor);
+    if (kern_path(dev_path, LOOKUP_FOLLOW, &path) == 0)
+    {
+        path_put(&path);
+        return NV_TRUE;
+    }
+
+    return NV_FALSE;
 }
 
 NvBool NV_API_CALL nv_platform_supports_s0ix(void)
